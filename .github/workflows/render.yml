@@ -1,0 +1,88 @@
+name: Render Amberfinch Video
+
+on:
+  workflow_dispatch:
+    inputs:
+      frames:
+        description: "Test ke liye frames (e.g. 0-300), poori video ke liye khaali chhodein"
+        required: false
+        default: "0-300"
+
+jobs:
+  render:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Install dependencies
+        run: npm install --no-audit --no-fund
+
+      - name: Ensure placeholder assets if missing
+        run: |
+          python3 - << 'EOF'
+          import os, struct, zlib, wave
+
+          def make_png(path, w=400, h=400, rgba=(59, 130, 246, 255)):
+              os.makedirs(os.path.dirname(path), exist_ok=True)
+              if os.path.exists(path): return
+              raw = b"".join(b"\x00" + bytes(rgba) * w for _ in range(h))
+              def chunk(tag, data):
+                  return struct.pack(">I", len(data)) + tag + data + struct.pack(">I", zlib.crc32(tag + data) & 0xffffffff)
+              ihdr = struct.pack(">IIBBBBB", w, h, 8, 6, 0, 0, 0)
+              png = b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", ihdr) + chunk(b"IDAT", zlib.compress(raw)) + chunk(b"IEND", b"")
+              with open(path, "wb") as f:
+                  f.write(png)
+
+          def make_wav(path, dur=0.3, sr=22050):
+              os.makedirs(os.path.dirname(path), exist_ok=True)
+              if os.path.exists(path): return
+              with wave.open(path, "w") as wf:
+                  wf.setnchannels(1); wf.setsampwidth(2); wf.setframerate(sr)
+                  wf.writeframes(b"\x00\x00" * int(sr * dur))
+
+          hosts = ["shocked", "explaining", "thinking", "warning", "thumbsup"]
+          props = [
+              "laptop_closed.png", "spark_icon.png", "lock_file.png", "key_icon.png",
+              "house_with_alarm.png", "watchman.png", "note_paper.png", "closed_book.png",
+              "lock_closed_small.png", "keyboard.png", "trash_bin.png", "app_icon_blank.png",
+              "shield_amber.png", "shield_grey.png", "menu_bar_mock.png", "download_arrow.png",
+              "cookie.png", "path_signs.png", "comment_bubble.png", "bell.png",
+          ]
+          sfx = ["pop", "whoosh", "ding", "bass", "typing", "tick", "coin", "chime"]
+
+          for h in hosts:
+              make_png(f"public/host/{h}.png", rgba=(16, 185, 129, 255))
+          for p in props:
+              make_png(f"public/props/{p}", rgba=(59, 130, 246, 255))
+          for s in sfx:
+              make_wav(f"public/sfx/{s}.wav")
+          EOF
+
+      - name: Typecheck
+        run: npm run typecheck
+
+      - name: Ensure Remotion browser
+        run: npx remotion browser ensure
+
+      - name: Render video
+        run: |
+          if [ -n "${{ github.event.inputs.frames }}" ]; then
+            npx remotion render Amberfinch out/test.mp4 --frames=${{ github.event.inputs.frames }} --codec=h264
+          else
+            npx remotion render Amberfinch out/amberfinch.mp4 --codec=h264
+          fi
+
+      - name: Upload rendered MP4
+        uses: actions/upload-artifact@v4
+        with:
+          name: amberfinch-video
+          path: out/*.mp4
+          if-no-files-found: error
